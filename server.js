@@ -9229,6 +9229,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS reajustes_tabela (
   total_unidades INTEGER,
   criado_em DATETIME DEFAULT CURRENT_TIMESTAMP
 )`);
+// Migração: adiciona colunas de autoria se não existirem
+try { db.exec(`ALTER TABLE reajustes_tabela ADD COLUMN usuario_id INTEGER`); } catch {}
+try { db.exec(`ALTER TABLE reajustes_tabela ADD COLUMN usuario_nome TEXT`); } catch {}
 
 // Aplica reajuste percentual em todas as unidades (tabela de referência)
 // NÃO altera vendas.valor nem nenhuma tabela financeira
@@ -9248,9 +9251,9 @@ app.post('/api/empreendimentos/:id/reajustar-tabela', autenticar, (req, res) => 
 
   // Registra histórico
   db.prepare(`
-    INSERT INTO reajustes_tabela (empreendimento_id, indice, percentual, data_referencia, observacao, total_unidades)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(empId, indice || 'Percentual Livre', parseFloat(percentual), data_referencia || null, observacao || null, result.changes);
+    INSERT INTO reajustes_tabela (empreendimento_id, indice, percentual, data_referencia, observacao, total_unidades, usuario_id, usuario_nome)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(empId, indice || 'Percentual Livre', parseFloat(percentual), data_referencia || null, observacao || null, result.changes, req.usuario.id, req.usuario.nome);
 
   // Recalcula VGV no empreendimento (baseado apenas em disponíveis)
   const stats = db.prepare("SELECT COUNT(*) as total, COALESCE(SUM(preco),0) as vgv FROM unidades WHERE empreendimento_id=?").get(empId);
@@ -9258,8 +9261,8 @@ app.post('/api/empreendimentos/:id/reajustar-tabela', autenticar, (req, res) => 
   ok(res, { unidades_atualizadas: result.changes, novo_vgv: stats.vgv });
 });
 
-app.get('/api/empreendimentos/:id/historico-reajustes', autenticar, (req, res) => {
-  const rows = db.prepare(`SELECT * FROM reajustes_tabela WHERE empreendimento_id=? ORDER BY criado_em DESC LIMIT 50`).all(parseInt(req.params.id));
+app.get('/api/empreendimentos/:id/historico-reajustes', autenticar, soAdmin, (req, res) => {
+  const rows = db.prepare(`SELECT * FROM reajustes_tabela WHERE empreendimento_id=? ORDER BY criado_em DESC LIMIT 100`).all(parseInt(req.params.id));
   ok(res, rows);
 });
 

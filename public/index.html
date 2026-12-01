@@ -12122,10 +12122,14 @@ async function excluirSelecionadas(empId) {
 
 async function abrirReajusteTabela(empId) {
   const emp = (currentData.emp||[]).find(e => e.id === empId) || {};
+  const isAdmin = USUARIO.perfil === 'admin';
 
-  // Carrega histórico de reajustes
-  const histR = await api('GET', `/api/empreendimentos/${empId}/historico-reajustes`);
-  const hist  = histR.data || [];
+  // Carrega histórico de reajustes (só admin)
+  let hist = [];
+  if (isAdmin) {
+    const histR = await api('GET', `/api/empreendimentos/${empId}/historico-reajustes`);
+    hist = histR.data || [];
+  }
 
   const fmt = v => 'R$ ' + parseFloat(v||0).toLocaleString('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2});
   const fmtPct = v => (v >= 0 ? '+' : '') + parseFloat(v).toFixed(2).replace('.',',') + '%';
@@ -12161,13 +12165,33 @@ async function abrirReajusteTabela(empId) {
         <div id="rj-campos" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">
           <div>
             <label style="font-size:12px;color:var(--text2);display:block;margin-bottom:5px">Percentual de reajuste (%)</label>
-            <input type="number" id="rj-pct" step="0.01" placeholder="Ex: 5,00" oninput="reajustePreview(${empId})"
+            <input type="number" id="rj-pct" step="0.0001" placeholder="Ex: 5,00" oninput="reajustePreview(${empId})"
               style="padding:9px 12px;border-radius:7px;border:1px solid var(--border);background:var(--navy3);color:var(--text);font-size:13px;width:100%">
           </div>
           <div id="rj-campo-data">
             <label style="font-size:12px;color:var(--text2);display:block;margin-bottom:5px">Mês/Ano de referência</label>
             <input type="month" id="rj-data" style="padding:9px 12px;border-radius:7px;border:1px solid var(--border);background:var(--navy3);color:var(--text);font-size:13px;width:100%">
           </div>
+        </div>
+
+        <!-- Campo CUB: aparece somente quando índice = CUB -->
+        <div id="rj-campo-cub" style="display:none;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.25);border-radius:9px;padding:12px 14px;margin-bottom:14px">
+          <div style="font-size:11px;color:#F59E0B;font-weight:600;margin-bottom:10px">🏗 Cálculo automático por CUB</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div>
+              <label style="font-size:11px;color:var(--text2);display:block;margin-bottom:4px">CUB anterior (R$/m²)</label>
+              <input type="number" id="rj-cub-ant" step="0.0001" placeholder="${emp.valor_cub ? parseFloat(emp.valor_cub).toFixed(4) : 'Ex: 2.100,0000'}" value="${emp.valor_cub || ''}"
+                oninput="reajusteCubCalc()"
+                style="padding:8px 10px;border-radius:6px;border:1px solid rgba(245,158,11,.4);background:var(--navy3);color:var(--text);font-size:12px;width:100%">
+            </div>
+            <div>
+              <label style="font-size:11px;color:var(--text2);display:block;margin-bottom:4px">CUB novo (R$/m²)</label>
+              <input type="number" id="rj-cub-novo" step="0.0001" placeholder="Ex: 2.200,0000"
+                oninput="reajusteCubCalc()"
+                style="padding:8px 10px;border-radius:6px;border:1px solid rgba(245,158,11,.4);background:var(--navy3);color:var(--text);font-size:12px;width:100%">
+            </div>
+          </div>
+          <div style="font-size:11px;color:var(--text2);margin-top:6px">O percentual acima é calculado automaticamente ao preencher os dois valores.</div>
         </div>
 
         <!-- Observação -->
@@ -12201,16 +12225,20 @@ async function abrirReajusteTabela(empId) {
         <div style="font-weight:600;font-size:13px;margin-bottom:12px;color:var(--text2)">📋 Histórico de Reajustes</div>
         <div style="display:flex;flex-direction:column;gap:6px">
           ${hist.map(h => `
-            <div style="display:flex;justify-content:space-between;align-items:center;background:var(--navy3);border-radius:7px;padding:9px 12px;font-size:12px">
-              <div>
-                <span style="font-weight:700;color:${parseFloat(h.percentual)>=0?'#4ade80':'#f87171'}">${fmtPct(h.percentual)}</span>
-                <span style="color:var(--text2);margin-left:8px">${h.indice}</span>
-                ${h.data_referencia ? `<span style="color:var(--text2)"> · ${h.data_referencia.slice(0,7)}</span>` : ''}
+            <div style="background:var(--navy3);border-radius:7px;padding:10px 12px;font-size:12px">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <div>
+                  <span style="font-weight:700;color:${parseFloat(h.percentual)>=0?'#4ade80':'#f87171'}">${fmtPct(h.percentual)}</span>
+                  <span style="color:var(--text2);margin-left:8px">${h.indice}</span>
+                  ${h.data_referencia ? `<span style="color:var(--text2)"> · ${h.data_referencia.slice(0,7)}</span>` : ''}
+                </div>
+                <div style="text-align:right;color:var(--text2)">${h.total_unidades} un. · ${fmtDate(h.criado_em)}</div>
               </div>
-              <div style="text-align:right;color:var(--text2)">
-                ${h.total_unidades} un. · ${fmtDate(h.criado_em)}
-                ${h.observacao ? `<div style="font-size:11px">${h.observacao}</div>` : ''}
-              </div>
+              ${(h.usuario_nome || h.observacao) ? `
+              <div style="margin-top:4px;color:var(--text2);font-size:11px;display:flex;gap:12px">
+                ${h.usuario_nome ? `<span>👤 ${h.usuario_nome}</span>` : ''}
+                ${h.observacao ? `<span>${h.observacao}</span>` : ''}
+              </div>` : ''}
             </div>`).join('')}
         </div>
       </div>` : ''}
@@ -12224,7 +12252,22 @@ async function abrirReajusteTabela(empId) {
 function reajusteAtualizarCampos() {
   const indice = document.getElementById('rj-indice').value;
   const campoData = document.getElementById('rj-campo-data');
+  const campoCub  = document.getElementById('rj-campo-cub');
   campoData.style.display = indice === 'Percentual Livre' ? 'none' : 'block';
+  if (campoCub) campoCub.style.display = indice === 'CUB' ? 'block' : 'none';
+}
+
+function reajusteCubCalc() {
+  const novoEl  = document.getElementById('rj-cub-novo');
+  const antEl   = document.getElementById('rj-cub-ant');
+  const pctEl   = document.getElementById('rj-pct');
+  const novo = parseFloat((novoEl?.value||'').replace(',','.'));
+  const ant  = parseFloat((antEl?.value||'').replace(',','.'));
+  if (!isNaN(novo) && !isNaN(ant) && ant > 0) {
+    const pct = ((novo - ant) / ant) * 100;
+    pctEl.value = pct.toFixed(4);
+    pctEl.dispatchEvent(new Event('input'));
+  }
 }
 
 let _rjPreviewTimer = null;
