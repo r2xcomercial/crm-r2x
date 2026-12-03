@@ -763,9 +763,11 @@ let _dashCharts = {};
 
 async function renderDashboard() {
   const isGestor = USUARIO.perfil === 'gestor';
-  const [dashR, vendasR, finR] = await Promise.all([
+  const isAdmin  = USUARIO.perfil === 'admin';
+  const [dashR, vendasR, finR, velR] = await Promise.all([
     get('/api/dashboard'), get('/api/vendas'),
-    isGestor ? Promise.resolve({ ok: true, data: [] }) : get('/api/financeiro/entradas')
+    isGestor ? Promise.resolve({ ok: true, data: [] }) : get('/api/financeiro/entradas'),
+    isAdmin  ? get('/api/dashboard/velocidade') : Promise.resolve({ ok: false, data: null }),
   ]);
   if (!dashR.ok || !dashR.data) {
     document.getElementById('content').innerHTML = `<div style="text-align:center;padding:60px;color:var(--danger)">⚠️ ${dashR.error || 'Erro ao carregar dashboard'}</div>`;
@@ -1079,6 +1081,66 @@ async function renderDashboard() {
       </div>
     </div>` : ''}
 
+
+    ${isAdmin && velR.ok && velR.data ? (() => {
+      const vel = velR.data;
+      const cons = vel.consolidado || {};
+      const emps = vel.empreendimentos || [];
+      const fmtM = n => n != null ? (n < 1 ? '< 1 mês' : n === 1 ? '1 mês' : `${n} meses`) : '—';
+      const fmtV = n => n != null ? (n > 0 ? `+${n.toFixed(1)}%` : n < 0 ? `${n.toFixed(1)}%` : '0%') : '—';
+      const corV = n => n == null ? 'var(--text2)' : n > 0 ? '#22C55E' : n < 0 ? '#EF4444' : 'var(--text2)';
+      const empCards = emps.map(e => {
+        const ind = e.indicadores || {};
+        const est = e.estoque || {};
+        const serie = e.serie_mensal || [];
+        const maxQtd = Math.max(...serie.map(s => s.qtd), 1);
+        const spark = serie.map((s, i) => {
+          const h = Math.round((s.qtd / maxQtd) * 32) || 2;
+          return `<div title="${s.mes}: ${s.qtd} venda(s)" style="width:8px;height:${h}px;background:var(--accent);border-radius:2px 2px 0 0;opacity:${0.4 + 0.6*(i/(serie.length-1||1))}"></div>`;
+        }).join('');
+        const vsoC = ind.vso_pct >= 80 ? '#22C55E' : ind.vso_pct >= 50 ? '#F59E0B' : '#94A3B8';
+        return `
+        <div style="background:var(--navy3);border:1px solid var(--border);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:220px;flex:1">
+          <div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${e.nome}</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div style="text-align:center;background:var(--navy2);border-radius:8px;padding:8px 4px">
+              <div style="font-size:18px;font-weight:800;color:${vsoC}">${ind.vso_pct ?? '—'}%</div>
+              <div style="font-size:10px;color:var(--text2);margin-top:2px">VSO</div>
+            </div>
+            <div style="text-align:center;background:var(--navy2);border-radius:8px;padding:8px 4px">
+              <div style="font-size:18px;font-weight:800;color:var(--accent)">${ind.velocidade_mensal ?? '—'}</div>
+              <div style="font-size:10px;color:var(--text2);margin-top:2px">un/mês</div>
+            </div>
+            <div style="text-align:center;background:var(--navy2);border-radius:8px;padding:8px 4px">
+              <div style="font-size:15px;font-weight:700;color:${corV(ind.variacao_mom)}">${fmtV(ind.variacao_mom)}</div>
+              <div style="font-size:10px;color:var(--text2);margin-top:2px">var. MoM</div>
+            </div>
+            <div style="text-align:center;background:var(--navy2);border-radius:8px;padding:8px 4px">
+              <div style="font-size:15px;font-weight:700">${fmtM(ind.meses_para_esgotar)}</div>
+              <div style="font-size:10px;color:var(--text2);margin-top:2px">p/ esgotar</div>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text2)">
+            <span>🏠 ${est.disponivel ?? '—'} disp.</span>
+            <span>📅 30d: ${ind.vendas_30d ?? 0} vnd.</span>
+            <span>📅 90d: ${ind.vendas_90d ?? 0} vnd.</span>
+          </div>
+          ${serie.length ? `<div style="display:flex;align-items:flex-end;gap:3px;height:36px;padding-top:4px;border-top:1px solid var(--border)">${spark}</div>` : ''}
+        </div>`;
+      }).join('');
+      return `
+    <div class="mini-card" style="margin-bottom:20px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px">
+        <h4 style="margin:0">🚀 Velocidade de Vendas — Comparativo</h4>
+        <div style="display:flex;gap:16px;font-size:12px;color:var(--text2)">
+          <span>VSO consolidado: <strong style="color:var(--accent)">${cons.vso_consolidado ?? '—'}%</strong></span>
+          <span>Disponíveis: <strong>${cons.unidades_disponiveis ?? '—'}</strong></span>
+          <span>VGV disponível: <strong>${fmt(cons.vgv_disponivel ?? 0)}</strong></span>
+        </div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:12px">${empCards || '<div style="color:var(--text2);font-size:13px">Nenhum empreendimento com unidades cadastradas</div>'}</div>
+    </div>`;
+    })() : ''}
 
     <div class="mini-card" style="margin-bottom:20px">
       <h4>📅 Próximos Lançamentos</h4>

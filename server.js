@@ -943,6 +943,144 @@ app.get("/api/dashboard", (req, res) => {
   }
 });
 
+// ─── DASHBOARD DE VELOCIDADE DE VENDAS ────────────────────────────────────────
+app.get('/api/dashboard/velocidade', autenticar, soAdmin, (req, res) => {
+  try {
+    // Dados por empreendimento: estoque, VSO, VGV, velocidade
+    const emps = db.prepare(`
+      SELECT
+        e.id, e.nome,
+        COUNT(u.id)                                                          AS total,
+        SUM(CASE WHEN u.status IN ('vendido','entregue') THEN 1 ELSE 0 END) AS vendido,
+        SUM(CASE WHEN u.status = 'reservado'             THEN 1 ELSE 0 END) AS reservado,
+        SUM(CASE WHEN u.status = 'disponivel'            THEN 1 ELSE 0 END) AS disponivel,
+        COALESCE(SUM(u.preco),0)                                            AS vgv_total,
+        COALESCE(SUM(CASE WHEN u.status = 'disponivel' THEN u.preco ELSE 0 END),0) AS vgv_disponivel
+      FROM empreendimentos e
+      JOIN unidades u ON u.empreendimento_id = e.id
+      GROUP BY e.id
+      HAVING COUNT(u.id) > 0
+      ORDER BY e.nome
+    `).all();
+
+    // Vendas dos últimos 6 meses por empreendimento (série temporal)
+    const seriesMeses = db.prepare(`
+      SELECT
+        v.empreendimento_id,
+        strftime('%Y-%m', v.data_venda) AS mes,
+        COUNT(*) AS qtd,
+        COALESCE(SUM(v.valor),0) AS vgv
+      FROM vendas v
+      WHERE v.status = 'ativo' AND v.data_venda IS NOT NULL
+        AND v.data_venda >= date('now', '-5 months', 'start of month')
+      GROUP BY 1, 2
+      ORDER BY 2
+    `).all();
+
+    // Vendas últimos 30 e 90 dias por empreendimento
+    const v30 = db.prepare(`
+      SELECT empreendimento_id, COUNT(*) as qtd, COALESCE(SUM(valor),0) as vgv
+      FROM vendas WHERE status='ativo' AND data_venda >= date('now','-30 days')
+      GROUP BY empreendimento_id
+    `).all();
+    const v90 = db.prepare(`
+      SELECT empreendimento_id, COUNT(*) as qtd, COALESCE(SUM(valor),0) as vgv
+      FROM vendas WHERE status='ativo' AND data_venda >= date('now','-90 days')
+      GROUP BY empreendimento_id
+    `).all();
+
+    // VGV vendido por empreendimento
+    const vgvVendido = db.prepare(`
+      SELECT empreendimento_id, COALESCE(SUM(valor),0) as vgv
+      FROM vendas WHERE status='ativo'
+      GROUP BY empreendimento_id
+    `).all();
+
+    // Data da primeira venda por empreendimento (para calcular velocidade histórica)
+    const primVenda = db.prepare(`
+      SELECT empreendimento_id, MIN(data_venda) as primeira FROM vendas
+      WHERE status='ativo' AND data_venda IS NOT NULL GROUP BY empreendimento_id
+    `).all();
+
+    // Indexar por empId para montagem eficiente
+    const idx30     = Object.fromEntries(v30.map(r => [r.empreendimento_id, r]));
+    const idx90     = Object.fromEntries(v90.map(r => [r.empreendimento_id, r]));
+    const idxVgv    = Object.fromEntries(vgvVendido.map(r => [r.empreendimento_id, r]));
+    const idxPrim   = Object.fromEntries(primVenda.map(r => [r.empreendimento_id, r]));
+    const seriesMap = {};
+    for (const s of seriesMeses) {
+      if (!seriesMap[s.empreendimento_id]) seriesMap[s.empreendimento_id] = [];
+      seriesMap[s.empreendimento_id].push({ mes: s.mes, qtd: s.qtd, vgv: s.vgv });
+    }
+
+    const hoje = new Date();
+    const result = emps.map(e => {
+      const prim = idxPrim[e.id];
+      let velocidade_mensal = 0;
+      if (prim?.primeira && e.vendido > 0) {
+        const meses = Math.max(1, (hoje - new Date(prim.primeira)) / (1000 * 60 * 60 * 24 * 30.5));
+        velocidade_mensal = e.vendido / meses;
+      }
+      const meses_para_esgotar = velocidade_mensal > 0 ? Math.round(e.disponivel / velocidade_mensal) : null;
+      const vso_pct = e.total > 0 ? ((e.vendido / e.total) * 100) : 0;
+
+      // Variação MoM: último mês vs penúltimo mês
+      const serie = (seriesMap[e.id] || []).sort((a, b) => a.mes.localeCompare(b.mes));
+      let variacao_mom = null;
+      if (serie.length >= 2) {
+        const ult = serie[serie.length - 1].qtd;
+        const pen = serie[serie.length - 2].qtd;
+        variacao_mom = pen > 0 ? ((ult - pen) / pen) * 100 : (ult > 0 ? 100 : 0);
+      }
+
+      return {
+        id: e.id, nome: e.nome,
+        estoque: { total: e.total, vendido: e.vendido, reservado: e.reservado, disponivel: e.disponivel },
+        vgv: {
+          total:      e.vgv_total,
+          vendido:    idxVgv[e.id]?.vgv || 0,
+          disponivel: e.vgv_disponivel,
+        },
+        indicadores: {
+          vso_pct:            Math.round(vso_pct * 10) / 10,
+          velocidade_mensal:  Math.round(velocidade_mensal * 10) / 10,
+          meses_para_esgotar,
+          vendas_30d:  idx30[e.id]?.qtd || 0,
+          vgv_30d:     idx30[e.id]?.vgv || 0,
+          vendas_90d:  idx90[e.id]?.qtd || 0,
+          vgv_90d:     idx90[e.id]?.vgv || 0,
+          variacao_mom: variacao_mom !== null ? Math.round(variacao_mom * 10) / 10 : null,
+        },
+        serie_mensal: serie,
+      };
+    });
+
+    // Totais consolidados
+    const totalVgv      = result.reduce((s, e) => s + e.vgv.total, 0);
+    const totalVendido  = result.reduce((s, e) => s + e.vgv.vendido, 0);
+    const totalDisp     = result.reduce((s, e) => s + e.vgv.disponivel, 0);
+    const totalUnidVend = result.reduce((s, e) => s + e.estoque.vendido, 0);
+    const totalUnidDisp = result.reduce((s, e) => s + e.estoque.disponivel, 0);
+    const totalUnid     = result.reduce((s, e) => s + e.estoque.total, 0);
+
+    ok(res, {
+      empreendimentos: result,
+      consolidado: {
+        vgv_total:          totalVgv,
+        vgv_vendido:        totalVendido,
+        vgv_disponivel:     totalDisp,
+        unidades_total:     totalUnid,
+        unidades_vendidas:  totalUnidVend,
+        unidades_disponiveis: totalUnidDisp,
+        vso_consolidado:    totalUnid > 0 ? Math.round((totalUnidVend / totalUnid) * 1000) / 10 : 0,
+      },
+    });
+  } catch(e) {
+    console.error('[dashboard/velocidade]', e.message);
+    err(res, 'Erro ao calcular velocidade: ' + e.message);
+  }
+});
+
 // ─── CLIENTES ────────────────────────────────────────────────────────────────
 
 app.get("/api/clientes", (req, res) => {
