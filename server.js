@@ -7432,7 +7432,7 @@ app.post('/api/setup-germania-r2x9k3m', autenticar, soAdmin, (req, res) => {
 
 // ─── WEBHOOK — CAPTURA DE LEADS DE PORTAIS ────────────────────────────────────
 
-const WEBHOOK_KEY = process.env.WEBHOOK_KEY;
+const WEBHOOK_KEY = process.env.WEBHOOK_KEY || process.env.CHAVE_DO_WEBHOOK;
 if (!WEBHOOK_KEY) console.warn('[SEGURANÇA] WEBHOOK_KEY não definida — webhook de leads desativado até ser configurada');
 
 app.post('/api/webhook/lead', (req, res) => {
