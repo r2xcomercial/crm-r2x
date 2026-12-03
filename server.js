@@ -97,7 +97,7 @@ function _criarLoginCorretor(corretorId, nome, loginEmail) {
   }
 }
 
-const APIs_PUBLICAS = ["/api/corretores/publico", "/api/corretores/imobiliarias", "/api/leads/whatsapp", "/api/auth/login", "/api/webhook/lead", "/api/portal/", "/api/pluggy/webhook", "/api/setup-germania-r2x9k3m", "/api/disponibilidade"];
+const APIs_PUBLICAS = ["/api/corretores/publico", "/api/corretores/imobiliarias", "/api/leads/whatsapp", "/api/auth/login", "/api/webhook/lead", "/api/portal/", "/api/pluggy/webhook", "/api/disponibilidade"];
 
 function autenticar(req, res, next) {
   // Rotas de fichas (não /api/) também precisam de auth via query token
@@ -123,6 +123,27 @@ function autenticar(req, res, next) {
 }
 
 app.use(autenticar);
+
+// ─── PROTEÇÃO GERMÂNIA (empId=19) ────────────────────────────────────────────
+// Bloqueia qualquer operação de escrita neste empreendimento por não-admin.
+// Leitura é permitida para todos os perfis autorizados.
+app.use((req, res, next) => {
+  if (!req.path.startsWith('/api/')) return next();
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  const isAdmin = req.usuario?.perfil === 'admin';
+  if (isAdmin) return next();
+  // Verifica se a rota contém empreendimento_id=19 na URL
+  const matchEmp19 = req.path.match(/\/empreendimentos\/(\d+)/);
+  if (matchEmp19 && matchEmp19[1] === '19') {
+    return err(res, 'Empreendimento protegido — alterações requerem perfil administrador', 403);
+  }
+  // Verifica body para operações em unidades/vendas que referenciam empId=19
+  const body = req.body || {};
+  if (body.empreendimento_id == 19) {
+    return err(res, 'Empreendimento protegido — alterações requerem perfil administrador', 403);
+  }
+  next();
+});
 
 // Incorporador só pode acessar /api/auth/*, /api/incorporador/* e espelho público (leitura)
 app.use((req, res, next) => {
@@ -212,9 +233,16 @@ const PORT = process.env.PORT || 4000;
   const existe = db.prepare('SELECT id FROM usuarios LIMIT 1').get();
   if (!existe) {
     const salt = gerarSalt();
+    const senhaAdmin = process.env.CRM_PASS || crypto.randomBytes(16).toString('hex');
+    const loginAdmin = process.env.CRM_USER || 'r2x';
     db.prepare('INSERT INTO usuarios(nome, email, senha_hash, salt, perfil) VALUES(?,?,?,?,?)')
-      .run('Administrador', process.env.CRM_USER || 'r2x', hashSenha(process.env.CRM_PASS || 'r2x2026', salt), salt, 'admin');
-    console.log('[auth] Usuário admin criado — login:', process.env.CRM_USER || 'r2x');
+      .run('Administrador', loginAdmin, hashSenha(senhaAdmin, salt), salt, 'admin');
+    if (!process.env.CRM_PASS) {
+      console.warn('[SEGURANÇA] CRM_PASS não definida. Senha admin gerada aleatoriamente:', senhaAdmin);
+      console.warn('[SEGURANÇA] Defina CRM_PASS e CRM_USER nas variáveis de ambiente do Railway.');
+    } else {
+      console.log('[auth] Usuário admin criado — login:', loginAdmin);
+    }
   }
 })();
 
@@ -516,19 +544,14 @@ function _parseAIJson(raw) {
   return JSON.parse(fixed);
 }
 
-// Health check sem autenticação — para diagnóstico
+// Health check — apenas verifica conectividade do banco
 app.get('/api/health', (req, res) => {
-  const checks = {};
-  const tables = ['usuarios','sessoes','leads','empreendimentos','unidades','vendas','financeiro_entradas','lancamentos_calendario','followups'];
-  for (const t of tables) {
-    try { checks[t] = db.prepare(`SELECT COUNT(*) as n FROM ${t}`).get().n; }
-    catch(e) { checks[t] = 'ERRO: ' + e.message; }
-  }
   try {
-    const u = db.prepare("SELECT id, nome, email, perfil, corretor_id, cliente_id FROM usuarios LIMIT 1").get();
-    checks._auth_query = u ? 'ok' : 'sem usuários';
-  } catch(e) { checks._auth_query = 'ERRO: ' + e.message; }
-  res.json({ ok: true, checks });
+    db.prepare('SELECT 1').get();
+    res.json({ ok: true, status: 'online' });
+  } catch(e) {
+    res.status(503).json({ ok: false, status: 'db_error' });
+  }
 });
 
 // ─── AUTH ────────────────────────────────────────────────────────────────────
@@ -643,7 +666,11 @@ app.put('/api/usuarios/:id', soAdmin, (req, res) => {
   const u = db.prepare('SELECT * FROM usuarios WHERE id=?').get(parseInt(req.params.id));
   if (!u) return err(res, 'Usuário não encontrado', 404);
   let hash = u.senha_hash, salt = u.salt;
-  if (senha) { salt = gerarSalt(); hash = hashSenha(senha, salt); }
+  if (senha) {
+    salt = gerarSalt();
+    hash = hashSenha(senha, salt);
+    db.prepare('DELETE FROM sessoes WHERE usuario_id=?').run(u.id);
+  }
   db.prepare('UPDATE usuarios SET nome=?,email=?,senha_hash=?,salt=?,perfil=?,corretor_id=?,cliente_id=?,ativo=? WHERE id=?')
     .run(nome||u.nome, email||u.email, hash, salt, perfil||u.perfil, corretor_id??u.corretor_id, cliente_id??u.cliente_id, ativo??u.ativo, u.id);
   ok(res, {});
@@ -7234,9 +7261,8 @@ app.post('/api/empreendimentos/:id/unidades/importar-lote', (req, res) => {
 });
 
 // ─── SETUP TEMPORÁRIO GERMANIA ────────────────────────────────────────────────
-app.post('/api/setup-germania-r2x9k3m', (req, res) => {
-  const { secret, logo_base64, config_reservar, config_ver_tabela, config_visivel, unidades, condicoes_padrao, maps_url, social_url } = req.body;
-  if (secret !== 'R2X_GERMANIA_2024') return res.status(403).json({ ok: false, error: 'Não autorizado' });
+app.post('/api/setup-germania-r2x9k3m', autenticar, soAdmin, (req, res) => {
+  const { logo_base64, config_reservar, config_ver_tabela, config_visivel, unidades, condicoes_padrao, maps_url, social_url } = req.body;
   const empId = 19;
   const updates = [];
   const params = [];
@@ -7268,11 +7294,12 @@ app.post('/api/setup-germania-r2x9k3m', (req, res) => {
 
 // ─── WEBHOOK — CAPTURA DE LEADS DE PORTAIS ────────────────────────────────────
 
-const WEBHOOK_KEY = process.env.WEBHOOK_KEY || 'webhook-r2x-2026';
+const WEBHOOK_KEY = process.env.WEBHOOK_KEY;
+if (!WEBHOOK_KEY) console.warn('[SEGURANÇA] WEBHOOK_KEY não definida — webhook de leads desativado até ser configurada');
 
 app.post('/api/webhook/lead', (req, res) => {
   const key = req.headers['x-webhook-key'] || req.query.key;
-  if (key !== WEBHOOK_KEY) return res.status(401).json({ ok: false, error: 'Chave inválida' });
+  if (!WEBHOOK_KEY || key !== WEBHOOK_KEY) return res.status(401).json({ ok: false, error: 'Chave inválida' });
   const { nome, telefone, email, cidade, mensagem, empreendimento, origem } = req.body;
   if (!nome && !telefone) return err(res, 'Nome ou telefone obrigatório');
   const existe = telefone ? db.prepare('SELECT id FROM leads WHERE telefone=?').get(telefone) : null;
@@ -9538,9 +9565,11 @@ app.delete('/api/empreendimentos/:id/unidades/bulk', autenticar, (req, res) => {
 
 // ─── PROXY DÉBORA IA (evita CORS no browser) ──────────────────────────────────
 const CHATBOT_BASE = 'https://chatbot-whatsapp-r2x-production.up.railway.app';
-const CHATBOT_TOKEN = process.env.PAINEL_TOKEN || 'r2x@painel2026';
+const CHATBOT_TOKEN = process.env.PAINEL_TOKEN;
+if (!CHATBOT_TOKEN) console.warn('[SEGURANÇA] PAINEL_TOKEN não definida — proxy Débora desativado até ser configurado');
 
 async function chatbotReq(path, opts = {}) {
+  if (!CHATBOT_TOKEN) throw new Error('PAINEL_TOKEN não configurada');
   return fetch(`${CHATBOT_BASE}${path}`, {
     ...opts,
     headers: { 'Content-Type': 'application/json', 'X-Painel-Token': CHATBOT_TOKEN, ...(opts.headers || {}) },
