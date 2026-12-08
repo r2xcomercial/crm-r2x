@@ -7002,6 +7002,7 @@ async function renderFinanceiro(filter = '') {
       <button class="fin-tab ${finTab==='reconciliacao'?'active':''}" onclick="setFinTab('reconciliacao')">🔗 Reconciliação</button>
       <button class="fin-tab ${finTab==='dre'?'active':''}" onclick="setFinTab('dre')">📊 DRE</button>
       <button class="fin-tab ${finTab==='areceber'?'active':''}" onclick="setFinTab('areceber')">📋 A Receber por Venda</button>
+      <button class="fin-tab ${finTab==='areceberEmp'?'active':''}" onclick="setFinTab('areceberEmp')">🏗️ A Receber por Empreendimento</button>
     </div>
     <div id="fin-content"></div>
   `;
@@ -7223,6 +7224,72 @@ async function renderFinTab() {
     renderSaldoIncorporadoras(el);
   } else if (finTab === 'dre') {
     renderDRE(el);
+  } else if (finTab === 'areceberEmp') {
+    el.innerHTML = `<div style="text-align:center;padding:40px;color:var(--text2)">Carregando...</div>`;
+    const r = await get('/api/financeiro/a-receber-emp');
+    if (!r.ok) { el.innerHTML = `<div style="color:var(--danger);padding:20px">Erro: ${r.error||'Falha'}</div>`; return; }
+    const { empreendimentos: emps, consolidado: c } = r.data;
+    const fmtD = d => d ? new Date(d+'T00:00:00').toLocaleDateString('pt-BR') : '—';
+    const pct = (rec, tot) => tot > 0 ? Math.round(rec / tot * 100) : 0;
+    el.innerHTML = `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:20px">
+        ${kpi('🏗️','Empreendimentos',c.total_emps,'com vendas')}
+        ${kpi('📋','Vendas Ativas',c.total_vendas,'contratos')}
+        ${kpi('💰','VGV Total',fmt(c.vgv_total),'volume')}
+        ${kpi('✅','Já Recebido',fmt(c.recebido),'recebido')}
+        ${kpi('⏳','A Receber',fmt(c.pendente),'pendente')}
+        ${kpi('🔴','Vencido',fmt(c.vencido),'em atraso')}
+      </div>
+      <div class="table-card">
+        <div class="table-header">
+          <div class="table-title">🏗️ A Receber por Empreendimento</div>
+          <div style="font-size:12px;color:var(--text2)">${emps.length} empreendimentos</div>
+        </div>
+        <div style="overflow-x:auto">
+        <table>
+          <thead><tr>
+            <th>Empreendimento</th><th>Vendas</th><th>VGV Total</th><th>Comissão Total</th>
+            <th>Recebido</th><th>A Receber</th><th>% Recebido</th>
+            <th>Vence 30d</th><th>Vencido</th><th>Próx. Venc.</th>
+          </tr></thead>
+          <tbody>
+            ${emps.length ? emps.map(e => {
+              const p = pct(e.recebido, e.comissao_total || e.pendente + e.recebido);
+              const barColor = p >= 80 ? '#16a34a' : p >= 40 ? '#d97706' : '#dc2626';
+              return `<tr>
+                <td><strong>${e.emp_nome}</strong></td>
+                <td style="text-align:center">${e.total_vendas}</td>
+                <td style="color:var(--success)">${fmt(e.vgv_total)}</td>
+                <td>${e.comissao_total > 0 ? fmt(e.comissao_total) : '—'}</td>
+                <td style="color:#16a34a">${e.recebido > 0 ? fmt(e.recebido) : '—'}</td>
+                <td style="color:${e.pendente>0?'var(--warning)':'var(--text2)'};font-weight:${e.pendente>0?700:400}">${e.pendente > 0 ? fmt(e.pendente) : '—'}</td>
+                <td style="min-width:90px">
+                  <div style="font-size:12px;margin-bottom:3px">${p}%</div>
+                  <div style="background:var(--border);border-radius:4px;height:6px">
+                    <div style="background:${barColor};width:${p}%;height:6px;border-radius:4px"></div>
+                  </div>
+                </td>
+                <td style="color:${e.vence30d>0?'var(--warning)':'var(--text2)'}">${e.vence30d > 0 ? fmt(e.vence30d) : '—'}</td>
+                <td style="color:${e.vencido>0?'var(--danger)':'var(--text2)'};font-weight:${e.vencido>0?700:400}">${e.vencido > 0 ? fmt(e.vencido) : '—'}</td>
+                <td style="font-size:12px">${e.proxima_data ? fmtD(e.proxima_data) : '—'}</td>
+              </tr>`;
+            }).join('') : '<tr class="empty-row"><td colspan="10">Nenhum empreendimento com vendas ativas</td></tr>'}
+          </tbody>
+          <tfoot><tr style="font-weight:700;border-top:2px solid var(--border)">
+            <td>Total</td>
+            <td style="text-align:center">${c.total_vendas}</td>
+            <td style="color:var(--success)">${fmt(c.vgv_total)}</td>
+            <td>${fmt(c.comissao_total)}</td>
+            <td style="color:#16a34a">${fmt(c.recebido)}</td>
+            <td style="color:var(--warning)">${fmt(c.pendente)}</td>
+            <td>${pct(c.recebido, c.comissao_total || c.pendente + c.recebido)}%</td>
+            <td style="color:var(--warning)">${fmt(c.vence30d)}</td>
+            <td style="color:var(--danger)">${fmt(c.vencido)}</td>
+            <td></td>
+          </tr></tfoot>
+        </table>
+        </div>
+      </div>`;
   } else if (finTab === 'areceber') {
     el.innerHTML = `<div style="text-align:center;padding:40px;color:var(--text2)">Carregando relatório...</div>`;
     const r = await get('/api/financeiro/a-receber');

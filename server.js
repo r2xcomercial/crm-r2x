@@ -5007,6 +5007,70 @@ app.get('/api/financeiro/a-receber', autenticar, soAdmin, (req, res) => {
   }
 });
 
+// ─── A RECEBER POR EMPREENDIMENTO ─────────────────────────────────────────────
+app.get('/api/financeiro/a-receber-emp', autenticar, soAdmin, (req, res) => {
+  try {
+    const emps = db.prepare(`
+      SELECT
+        e.id, e.nome as emp_nome,
+        COUNT(DISTINCT v.id) as total_vendas,
+        COALESCE(SUM(v.valor),0) as vgv_total,
+        COALESCE(SUM(v.comissao_r2x),0) as comissao_total,
+        COALESCE(SUM(CASE WHEN f.status='recebido' THEN f.valor ELSE 0 END),0) as recebido,
+        COALESCE(SUM(CASE WHEN f.status!='recebido' THEN f.valor ELSE 0 END),0) as pendente,
+        COUNT(DISTINCT CASE WHEN f.status='recebido' AND f.venda_id IS NOT NULL THEN f.venda_id END) as vendas_quitadas
+      FROM empreendimentos e
+      JOIN vendas v ON v.empreendimento_id = e.id AND v.status IN ('ativo','reserva')
+      LEFT JOIN financeiro_entradas f ON f.venda_id = v.id
+      GROUP BY e.id
+      ORDER BY pendente DESC
+    `).all();
+
+    const hoje = new Date().toISOString().slice(0, 10);
+    const em30 = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+
+    // Para cada emp: próxima parcela e vencido
+    const result = emps.map(e => {
+      const prox = db.prepare(`
+        SELECT MIN(f.data_prevista) as data, SUM(f.valor) as valor
+        FROM financeiro_entradas f
+        JOIN vendas v ON v.id=f.venda_id
+        WHERE v.empreendimento_id=? AND f.status!='recebido' AND f.data_prevista >= ?
+        LIMIT 1
+      `).get(e.id, hoje);
+      const venc = db.prepare(`
+        SELECT COALESCE(SUM(f.valor),0) as total
+        FROM financeiro_entradas f
+        JOIN vendas v ON v.id=f.venda_id
+        WHERE v.empreendimento_id=? AND f.status!='recebido' AND f.data_prevista < ?
+      `).get(e.id, hoje);
+      const em30q = db.prepare(`
+        SELECT COALESCE(SUM(f.valor),0) as total
+        FROM financeiro_entradas f
+        JOIN vendas v ON v.id=f.venda_id
+        WHERE v.empreendimento_id=? AND f.status!='recebido' AND f.data_prevista >= ? AND f.data_prevista <= ?
+      `).get(e.id, hoje, em30);
+      return { ...e, proxima_data: prox?.data, proxima_valor: prox?.valor, vencido: venc?.total || 0, vence30d: em30q?.total || 0 };
+    });
+
+    const c = result.reduce((acc, e) => ({
+      total_emps: acc.total_emps + 1,
+      total_vendas: acc.total_vendas + e.total_vendas,
+      vgv_total: acc.vgv_total + e.vgv_total,
+      comissao_total: acc.comissao_total + e.comissao_total,
+      recebido: acc.recebido + e.recebido,
+      pendente: acc.pendente + e.pendente,
+      vencido: acc.vencido + e.vencido,
+      vence30d: acc.vence30d + e.vence30d,
+    }), { total_emps: 0, total_vendas: 0, vgv_total: 0, comissao_total: 0, recebido: 0, pendente: 0, vencido: 0, vence30d: 0 });
+
+    ok(res, { empreendimentos: result, consolidado: c });
+  } catch(e) {
+    console.error('[a-receber-emp]', e.message);
+    err(res, 'Erro: ' + e.message);
+  }
+});
+
 app.post("/api/financeiro/entradas", (req, res) => {
   const { empreendimento_id, venda_id, descricao, tipo, valor, data_prevista, data_recebimento, status, observacoes, parcela_num, parcela_total, tem_nf_propria, nf_numero, nf_data, conta_id } = req.body;
   if (!descricao || !valor) return err(res, "Descrição e valor obrigatórios");
