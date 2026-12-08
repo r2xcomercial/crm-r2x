@@ -2343,8 +2343,6 @@ app.delete("/api/empreendimentos/:id", autenticar, soAdmin, (req, res) => {
         const ph = vendasIds.map(() => '?').join(',');
         db.prepare(`DELETE FROM venda_unidades WHERE venda_id IN (${ph})`).run(...vendasIds);
         db.prepare(`DELETE FROM financeiro_entradas WHERE venda_id IN (${ph})`).run(...vendasIds);
-        db.prepare(`DELETE FROM financeiro_saidas WHERE venda_id IN (${ph})`).run(...vendasIds);
-        db.prepare(`DELETE FROM distribuicoes WHERE venda_id IN (${ph})`).run(...vendasIds);
         db.prepare(`DELETE FROM vendas WHERE id IN (${ph})`).run(...vendasIds);
       }
       // Remover unidades, entradas/saídas financeiras do empreendimento
