@@ -4949,6 +4949,64 @@ app.get("/api/financeiro/entradas", (req, res) => {
   ok(res, rows);
 });
 
+// ─── RELATÓRIO A RECEBER POR VENDA ───────────────────────────────────────────
+app.get('/api/financeiro/a-receber', autenticar, soAdmin, (req, res) => {
+  try {
+    // Uma linha por venda com totais de entradas financeiras vinculadas
+    const vendas = db.prepare(`
+      SELECT
+        v.id, v.data_venda, v.valor as vgv, v.status as venda_status,
+        v.comissao_r2x, v.percentual_r2x,
+        v.imovel,
+        l.nome  as cliente_nome, l.telefone as cliente_tel,
+        c.nome  as corretor_nome,
+        e.nome  as emp_nome, e.id as emp_id,
+        (SELECT COALESCE(SUM(f.valor),0) FROM financeiro_entradas f WHERE f.venda_id=v.id AND f.status='recebido')  as recebido,
+        (SELECT COALESCE(SUM(f.valor),0) FROM financeiro_entradas f WHERE f.venda_id=v.id AND f.status!='recebido') as pendente,
+        (SELECT COUNT(*) FROM financeiro_entradas f WHERE f.venda_id=v.id) as total_parcelas,
+        (SELECT COUNT(*) FROM financeiro_entradas f WHERE f.venda_id=v.id AND f.status='recebido') as parcelas_recebidas,
+        (SELECT MIN(f.data_prevista) FROM financeiro_entradas f WHERE f.venda_id=v.id AND f.status!='recebido') as proxima_data,
+        (SELECT f.valor FROM financeiro_entradas f WHERE f.venda_id=v.id AND f.status!='recebido' ORDER BY f.data_prevista ASC LIMIT 1) as proxima_valor,
+        (SELECT GROUP_CONCAT(u.lote||COALESCE('·Q'||u.quadra,''),', ')
+           FROM venda_unidades vu JOIN unidades u ON u.id=vu.unidade_id WHERE vu.venda_id=v.id) as unidades_desc
+      FROM vendas v
+      LEFT JOIN leads l ON l.id=v.lead_id
+      LEFT JOIN corretores c ON c.id=v.corretor_id
+      LEFT JOIN empreendimentos e ON e.id=v.empreendimento_id
+      WHERE v.status IN ('ativo','reserva')
+      ORDER BY v.data_venda DESC
+    `).all();
+
+    // Totais consolidados
+    const totalVgv      = vendas.reduce((s, v) => s + (v.vgv || 0), 0);
+    const totalComissao = vendas.reduce((s, v) => s + (v.comissao_r2x || 0), 0);
+    const totalRecebido = vendas.reduce((s, v) => s + (v.recebido || 0), 0);
+    const totalPendente = vendas.reduce((s, v) => s + (v.pendente || 0), 0);
+
+    // Próximos 30 dias
+    const hoje = new Date().toISOString().slice(0, 10);
+    const em30 = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const vencendo30d = db.prepare(`
+      SELECT COALESCE(SUM(f.valor),0) as total FROM financeiro_entradas f
+      WHERE f.status!='recebido' AND f.data_prevista >= ? AND f.data_prevista <= ?
+    `).get(hoje, em30).total;
+
+    // Vencidas (data_prevista < hoje e status pendente)
+    const vencidas = db.prepare(`
+      SELECT COALESCE(SUM(f.valor),0) as total FROM financeiro_entradas f
+      WHERE f.status!='recebido' AND f.data_prevista IS NOT NULL AND f.data_prevista < ?
+    `).get(hoje).total;
+
+    ok(res, {
+      vendas,
+      consolidado: { total_vendas: vendas.length, totalVgv, totalComissao, totalRecebido, totalPendente, vencendo30d, vencidas }
+    });
+  } catch(e) {
+    console.error('[a-receber]', e.message);
+    err(res, 'Erro: ' + e.message);
+  }
+});
+
 app.post("/api/financeiro/entradas", (req, res) => {
   const { empreendimento_id, venda_id, descricao, tipo, valor, data_prevista, data_recebimento, status, observacoes, parcela_num, parcela_total, tem_nf_propria, nf_numero, nf_data, conta_id } = req.body;
   if (!descricao || !valor) return err(res, "Descrição e valor obrigatórios");
