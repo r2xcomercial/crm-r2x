@@ -2322,9 +2322,46 @@ app.delete("/api/empreendimentos/:id/unidades", (req, res) => {
   ok(res, {});
 });
 
-app.delete("/api/empreendimentos/:id", (req, res) => {
-  db.prepare("DELETE FROM empreendimentos WHERE id=?").run(req.params.id);
-  ok(res, {});
+app.delete("/api/empreendimentos/:id", autenticar, soAdmin, (req, res) => {
+  const empId = parseInt(req.params.id);
+  if (!empId) return err(res, 'ID inválido');
+
+  try {
+    // Bloquear se houver vendas ATIVAS ou em RESERVA
+    const vendasAtivas = db.prepare(
+      `SELECT COUNT(*) as n FROM vendas WHERE empreendimento_id=? AND status IN ('ativo','reserva')`
+    ).get(empId);
+    if (vendasAtivas.n > 0) {
+      return err(res, `Não é possível excluir: existem ${vendasAtivas.n} venda(s) ativa(s) ou em reserva vinculadas.`, 409);
+    }
+
+    // Cascata segura dentro de uma transação
+    db.transaction(() => {
+      // Remover registros dependentes de vendas canceladas/perdidas
+      const vendasIds = db.prepare(`SELECT id FROM vendas WHERE empreendimento_id=?`).all(empId).map(v => v.id);
+      if (vendasIds.length > 0) {
+        const ph = vendasIds.map(() => '?').join(',');
+        db.prepare(`DELETE FROM venda_unidades WHERE venda_id IN (${ph})`).run(...vendasIds);
+        db.prepare(`DELETE FROM financeiro_entradas WHERE venda_id IN (${ph})`).run(...vendasIds);
+        db.prepare(`DELETE FROM financeiro_saidas WHERE venda_id IN (${ph})`).run(...vendasIds);
+        db.prepare(`DELETE FROM distribuicoes WHERE venda_id IN (${ph})`).run(...vendasIds);
+        db.prepare(`DELETE FROM vendas WHERE id IN (${ph})`).run(...vendasIds);
+      }
+      // Remover unidades, entradas/saídas financeiras do empreendimento
+      db.prepare(`DELETE FROM unidades WHERE empreendimento_id=?`).run(empId);
+      db.prepare(`DELETE FROM financeiro_entradas WHERE empreendimento_id=? AND venda_id IS NULL`).run(empId);
+      db.prepare(`DELETE FROM financeiro_saidas WHERE empreendimento_id=?`).run(empId);
+      db.prepare(`DELETE FROM mapas WHERE empreendimento_id=?`).run(empId);
+      db.prepare(`DELETE FROM eventos WHERE empreendimento_id=?`).run(empId);
+      // Por fim, o empreendimento
+      db.prepare(`DELETE FROM empreendimentos WHERE id=?`).run(empId);
+    })();
+
+    ok(res, { excluido: empId });
+  } catch(e) {
+    console.error('[delete-emp]', e.message);
+    err(res, 'Erro ao excluir: ' + e.message);
+  }
 });
 
 // ─── VAGAS DE GARAGEM ─────────────────────────────────────────────────────────
