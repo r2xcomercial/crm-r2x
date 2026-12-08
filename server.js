@@ -6786,6 +6786,60 @@ app.get('/api/exportar/vendas', (req, res) => {
   res.send(buf);
 });
 
+// ─── EXPORTAR A RECEBER ──────────────────────────────────────────────────────
+app.get('/api/exportar/a-receber', autenticar, soAdmin, (req, res) => {
+  const rows = db.prepare(`
+    SELECT
+      v.data_venda                AS "Data Venda",
+      l.nome                      AS "Cliente",
+      e.nome                      AS "Empreendimento",
+      c.nome                      AS "Corretor",
+      v.imovel                    AS "Imóvel/Unidade",
+      v.valor                     AS "VGV (R$)",
+      v.comissao_r2x              AS "Comissão Total (R$)",
+      COALESCE((SELECT SUM(f.valor) FROM financeiro_entradas f WHERE f.venda_id=v.id AND f.status='recebido'),0) AS "Recebido (R$)",
+      COALESCE((SELECT SUM(f.valor) FROM financeiro_entradas f WHERE f.venda_id=v.id AND f.status!='recebido'),0) AS "A Receber (R$)",
+      (SELECT MIN(f.data_prevista) FROM financeiro_entradas f WHERE f.venda_id=v.id AND f.status!='recebido') AS "Próxima Data",
+      (SELECT f.valor FROM financeiro_entradas f WHERE f.venda_id=v.id AND f.status!='recebido' ORDER BY f.data_prevista ASC LIMIT 1) AS "Próximo Valor (R$)"
+    FROM vendas v
+    LEFT JOIN leads l ON l.id=v.lead_id
+    LEFT JOIN corretores c ON c.id=v.corretor_id
+    LEFT JOIN empreendimentos e ON e.id=v.empreendimento_id
+    WHERE v.status IN ('ativo','reserva')
+    ORDER BY v.data_venda DESC
+  `).all();
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'A Receber por Venda');
+  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="a-receber-${new Date().toISOString().slice(0,10)}.xlsx"`);
+  res.send(buf);
+});
+
+app.get('/api/exportar/a-receber-emp', autenticar, soAdmin, (req, res) => {
+  const rows = db.prepare(`
+    SELECT
+      e.nome                      AS "Empreendimento",
+      COUNT(DISTINCT v.id)        AS "Vendas Ativas",
+      COALESCE(SUM(v.valor),0)    AS "VGV Total (R$)",
+      COALESCE(SUM(v.comissao_r2x),0) AS "Comissão Total (R$)",
+      COALESCE(SUM(CASE WHEN f.status='recebido' THEN f.valor ELSE 0 END),0) AS "Recebido (R$)",
+      COALESCE(SUM(CASE WHEN f.status!='recebido' THEN f.valor ELSE 0 END),0) AS "A Receber (R$)"
+    FROM empreendimentos e
+    JOIN vendas v ON v.empreendimento_id=e.id AND v.status IN ('ativo','reserva')
+    LEFT JOIN financeiro_entradas f ON f.venda_id=v.id
+    GROUP BY e.id ORDER BY 6 DESC
+  `).all();
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'A Receber por Empreendimento');
+  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="a-receber-emp-${new Date().toISOString().slice(0,10)}.xlsx"`);
+  res.send(buf);
+});
+
 // ─── PORTAL DO INCORPORADOR ───────────────────────────────────────────────────
 
 app.post('/api/empreendimentos/:id/portal/token', (req, res) => {
