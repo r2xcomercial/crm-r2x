@@ -1166,65 +1166,75 @@ app.get("/api/empreendimentos", (req, res) => {
 });
 
 app.post("/api/empreendimentos", (req, res) => {
-  const { cliente_id, nome, tipo, endereco, cidade, estado, num_unidades, vgv_estimado, status,
-    data_lancamento, data_inicio_vendas, observacoes, percentual_r2x,
-    comarca, matricula_registro, incorporacao_protocolo,
-    vendedora_nome, vendedora_qualificacao,
-    prazo_entrega_meses, inicio_obra_previsto, valor_cub, patrimonio_afetacao,
-    condicao_pagamento_padrao, logo_base64, maps_url, drive_url, social_url, modo_reserva } = req.body;
-  if (!nome) return err(res, "Nome obrigatório");
-  const cpPadrao = condicao_pagamento_padrao && Array.isArray(condicao_pagamento_padrao) && condicao_pagamento_padrao.length > 0
-    ? JSON.stringify(condicao_pagamento_padrao) : null;
-  const r = db.prepare(`INSERT INTO empreendimentos
-    (cliente_id,nome,tipo,endereco,cidade,estado,num_unidades,vgv_estimado,status,
-     data_lancamento,data_inicio_vendas,observacoes,percentual_r2x,
-     comarca,matricula_registro,incorporacao_protocolo,
-     vendedora_nome,vendedora_qualificacao,prazo_entrega_meses,inicio_obra_previsto,valor_cub,
-     patrimonio_afetacao,condicao_pagamento_padrao,logo_base64,maps_url,drive_url,social_url,modo_reserva)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(cliente_id, nome, tipo||'loteamento', endereco, cidade, estado, num_unidades, vgv_estimado,
-      status||'prospecto', data_lancamento, data_inicio_vendas, observacoes, percentual_r2x||null,
+  try {
+    const { cliente_id, nome, tipo, endereco, cidade, estado, num_unidades, vgv_estimado, status,
+      data_lancamento, data_inicio_vendas, observacoes, percentual_r2x,
+      comarca, matricula_registro, incorporacao_protocolo,
+      vendedora_nome, vendedora_qualificacao,
+      prazo_entrega_meses, inicio_obra_previsto, valor_cub, patrimonio_afetacao,
+      condicao_pagamento_padrao, logo_base64, maps_url, drive_url, social_url, modo_reserva } = req.body;
+    if (!nome) return err(res, "Nome obrigatório");
+    const cpPadrao = condicao_pagamento_padrao && Array.isArray(condicao_pagamento_padrao) && condicao_pagamento_padrao.length > 0
+      ? JSON.stringify(condicao_pagamento_padrao) : null;
+    const r = db.prepare(`INSERT INTO empreendimentos
+      (cliente_id,nome,tipo,endereco,cidade,estado,num_unidades,vgv_estimado,status,
+       data_lancamento,data_inicio_vendas,observacoes,percentual_r2x,
+       comarca,matricula_registro,incorporacao_protocolo,
+       vendedora_nome,vendedora_qualificacao,prazo_entrega_meses,inicio_obra_previsto,valor_cub,
+       patrimonio_afetacao,condicao_pagamento_padrao,logo_base64,maps_url,drive_url,social_url,modo_reserva)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(cliente_id, nome, tipo||'loteamento', endereco, cidade, estado, num_unidades, vgv_estimado,
+        status||'prospecto', data_lancamento, data_inicio_vendas, observacoes, percentual_r2x||null,
+        comarca||null, matricula_registro||null, incorporacao_protocolo||null,
+        vendedora_nome||null, vendedora_qualificacao||null,
+        prazo_entrega_meses||null, inicio_obra_previsto||null, valor_cub||null,
+        patrimonio_afetacao ? 1 : 0, cpPadrao, logo_base64||null, maps_url||null, drive_url||null, social_url||null,
+        modo_reserva||'pre_reserva_pix');
+    ok(res, { id: r.lastInsertRowid });
+  } catch(e) {
+    console.error('[post-empreendimento]', e.message);
+    err(res, 'Erro ao criar empreendimento: ' + e.message);
+  }
+});
+
+app.put("/api/empreendimentos/:id", (req, res) => {
+  try {
+    const { cliente_id, nome, tipo, endereco, cidade, estado, num_unidades, vgv_estimado, status,
+      data_lancamento, data_inicio_vendas, observacoes, percentual_r2x,
+      comarca, matricula_registro, incorporacao_protocolo,
+      vendedora_nome, vendedora_qualificacao,
+      prazo_entrega_meses, inicio_obra_previsto, valor_cub, patrimonio_afetacao,
+      condicao_pagamento_padrao, logo_base64, maps_url, drive_url, social_url, fase_lancamento,
+      config_ver_tabela, config_reservar, config_visivel, modo_reserva, comissao_corretor_pct } = req.body;
+    const cpPadrao = condicao_pagamento_padrao && Array.isArray(condicao_pagamento_padrao) && condicao_pagamento_padrao.length > 0
+      ? JSON.stringify(condicao_pagamento_padrao) : null;
+    db.prepare(`UPDATE empreendimentos SET
+      cliente_id=?,nome=?,tipo=?,endereco=?,cidade=?,estado=?,num_unidades=?,vgv_estimado=?,
+      status=?,data_lancamento=?,data_inicio_vendas=?,observacoes=?,percentual_r2x=?,
+      comarca=?,matricula_registro=?,incorporacao_protocolo=?,
+      vendedora_nome=?,vendedora_qualificacao=?,
+      prazo_entrega_meses=?,inicio_obra_previsto=?,valor_cub=?,
+      patrimonio_afetacao=?,condicao_pagamento_padrao=?,logo_base64=?,maps_url=?,drive_url=?,social_url=?,fase_lancamento=?,
+      config_ver_tabela=?,config_reservar=?,config_visivel=?,modo_reserva=?,comissao_corretor_pct=?
+      WHERE id=?`).run(
+      cliente_id, nome, tipo||'loteamento', endereco, cidade, estado, num_unidades, vgv_estimado,
+      status, data_lancamento, data_inicio_vendas, observacoes, percentual_r2x||null,
       comarca||null, matricula_registro||null, incorporacao_protocolo||null,
       vendedora_nome||null, vendedora_qualificacao||null,
       prazo_entrega_meses||null, inicio_obra_previsto||null, valor_cub||null,
       patrimonio_afetacao ? 1 : 0, cpPadrao, logo_base64||null, maps_url||null, drive_url||null, social_url||null,
-      modo_reserva||'pre_reserva_pix');
-  ok(res, { id: r.lastInsertRowid });
-});
-
-app.put("/api/empreendimentos/:id", (req, res) => {
-  const { cliente_id, nome, tipo, endereco, cidade, estado, num_unidades, vgv_estimado, status,
-    data_lancamento, data_inicio_vendas, observacoes, percentual_r2x,
-    comarca, matricula_registro, incorporacao_protocolo,
-    vendedora_nome, vendedora_qualificacao,
-    prazo_entrega_meses, inicio_obra_previsto, valor_cub, patrimonio_afetacao,
-    condicao_pagamento_padrao, logo_base64, maps_url, drive_url, social_url, fase_lancamento,
-    config_ver_tabela, config_reservar, config_visivel, modo_reserva, comissao_corretor_pct } = req.body;
-  const cpPadrao = condicao_pagamento_padrao && Array.isArray(condicao_pagamento_padrao) && condicao_pagamento_padrao.length > 0
-    ? JSON.stringify(condicao_pagamento_padrao) : null;
-  db.prepare(`UPDATE empreendimentos SET
-    cliente_id=?,nome=?,tipo=?,endereco=?,cidade=?,estado=?,num_unidades=?,vgv_estimado=?,
-    status=?,data_lancamento=?,data_inicio_vendas=?,observacoes=?,percentual_r2x=?,
-    comarca=?,matricula_registro=?,incorporacao_protocolo=?,
-    vendedora_nome=?,vendedora_qualificacao=?,
-    prazo_entrega_meses=?,inicio_obra_previsto=?,valor_cub=?,
-    patrimonio_afetacao=?,condicao_pagamento_padrao=?,logo_base64=?,maps_url=?,drive_url=?,social_url=?,fase_lancamento=?,
-    config_ver_tabela=?,config_reservar=?,config_visivel=?,modo_reserva=?,comissao_corretor_pct=?
-    WHERE id=?`).run(
-    cliente_id, nome, tipo||'loteamento', endereco, cidade, estado, num_unidades, vgv_estimado,
-    status, data_lancamento, data_inicio_vendas, observacoes, percentual_r2x||null,
-    comarca||null, matricula_registro||null, incorporacao_protocolo||null,
-    vendedora_nome||null, vendedora_qualificacao||null,
-    prazo_entrega_meses||null, inicio_obra_previsto||null, valor_cub||null,
-    patrimonio_afetacao ? 1 : 0, cpPadrao, logo_base64||null, maps_url||null, drive_url||null, social_url||null,
-    fase_lancamento||null,
-    config_ver_tabela !== undefined ? (config_ver_tabela ? 1 : 0) : 1,
-    config_reservar !== undefined ? (config_reservar ? 1 : 0) : 1,
-    config_visivel !== undefined ? (config_visivel ? 1 : 0) : 1,
-    modo_reserva||'pre_reserva_pix',
-    parseFloat(comissao_corretor_pct)||null,
-    req.params.id);
-  ok(res, {});
+      fase_lancamento||null,
+      config_ver_tabela !== undefined ? (config_ver_tabela ? 1 : 0) : 1,
+      config_reservar !== undefined ? (config_reservar ? 1 : 0) : 1,
+      config_visivel !== undefined ? (config_visivel ? 1 : 0) : 1,
+      modo_reserva||'pre_reserva_pix',
+      parseFloat(comissao_corretor_pct)||null,
+      req.params.id);
+    ok(res, {});
+  } catch(e) {
+    console.error('[put-empreendimento]', e.message);
+    err(res, 'Erro ao salvar empreendimento: ' + e.message);
+  }
 });
 
 app.get('/api/empreendimentos/:id', autenticar, (req, res) => {
