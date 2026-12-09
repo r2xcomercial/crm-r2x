@@ -58,7 +58,7 @@ const loginLimiter = rateLimit({
   keyGenerator: (req) => req.ip || req.headers['x-forwarded-for'] || 'unknown',
 });
 
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 
 // ─── SSE: broadcast de atualizações em tempo real ────────────────────────────
 const sseClients = new Map(); // empId → Set<res>
