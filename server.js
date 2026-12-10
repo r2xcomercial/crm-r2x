@@ -9852,7 +9852,7 @@ app.get('/api/caixa/dashboard', autenticar, (req, res) => {
       (SELECT nome FROM empreendimentos WHERE id=empreendimento_id) as empreendimento,
       (SELECT nome FROM contas_bancarias WHERE id=conta_id) as conta_nome
     FROM financeiro_saidas WHERE status='pago' AND data_pagamento IS NOT NULL
-    ORDER BY data DESC LIMIT 50
+    ORDER BY data DESC
   `).all();
 
   ok(res, {
