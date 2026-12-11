@@ -3157,7 +3157,7 @@ app.delete('/api/visitas/:id', (req, res) => {
 
 // Webhook para receber leads do chatbot WhatsApp
 app.post("/api/leads/whatsapp", (req, res) => {
-  const { telefone, nome, email, cidade, objetivo, faixa_investimento, prazo, empreendimento_interesse, tipo, score, resumo, historico } = req.body;
+  const { telefone, nome, email, cidade, objetivo, faixa_investimento, prazo, empreendimento_interesse, tipo, score, resumo, historico, status_acompanhamento, nota_corretor } = req.body;
   if (!telefone) return err(res, "Telefone obrigatório");
 
   // Serializa o histórico de conversa (últimas 30 mensagens) para armazenar
@@ -3192,11 +3192,14 @@ app.post("/api/leads/whatsapp", (req, res) => {
       empreendimento_id=COALESCE(empreendimento_id,?),
       tipo=COALESCE(?,tipo), score=COALESCE(?,score), resumo=COALESCE(?,resumo),
       conversa_whatsapp=COALESCE(?,conversa_whatsapp),
+      status_acompanhamento=COALESCE(?,status_acompanhamento),
+      nota_corretor=COALESCE(?,nota_corretor),
       status=?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?`)
       .run(nome||null, email||null, cidade||null, objetivo||null, faixa_investimento||null, prazo||null,
            empreendimento_interesse||null, empId,
            tipo||null, scoreAjustado||null, resumo||null,
-           conversa_whatsapp, novoStatus, existente.id);
+           conversa_whatsapp, status_acompanhamento||null, nota_corretor??null,
+           novoStatus, existente.id);
     return ok(res, { id: existente.id, atualizado: true });
   }
   const r = db.prepare(`INSERT INTO leads
@@ -4811,6 +4814,38 @@ app.post("/api/vendas", (req, res) => {
   ok(res, { id: vendaId, comissao_r2x: comissao, aviso });
 });
 
+app.get("/api/vendas/ranking", (req, res) => {
+  const { empreendimento_id, periodo } = req.query;
+  let sql = `
+    SELECT COALESCE(c.nome, 'Sem corretor') as nome, c.imobiliaria, COUNT(v.id) as vendas, COALESCE(SUM(v.valor),0) as vgv
+    FROM vendas v LEFT JOIN corretores c ON c.id=v.corretor_id
+    WHERE v.status IN ('pre_reserva','reserva','proposta','aprovado','ativo')
+  `;
+  const params = [];
+  if (empreendimento_id) { sql += " AND v.empreendimento_id=?"; params.push(empreendimento_id); }
+  if (periodo === 'mes') { sql += " AND (v.data_venda IS NULL OR strftime('%Y-%m',v.data_venda)=strftime('%Y-%m','now'))"; }
+  sql += " GROUP BY v.corretor_id ORDER BY vgv DESC LIMIT 20";
+  const rows = db.prepare(sql).all(...params);
+  ok(res, rows);
+});
+
+app.get("/api/vendas/ranking/imobiliarias", (req, res) => {
+  const rows = db.prepare(`
+    SELECT c.imobiliaria,
+      COUNT(DISTINCT c.id) as corretores,
+      COUNT(v.id) as vendas,
+      COALESCE(SUM(v.valor),0) as vgv,
+      COUNT(DISTINCT v.empreendimento_id) as empreendimentos
+    FROM vendas v
+    JOIN corretores c ON c.id=v.corretor_id
+    WHERE v.status IN ('pre_reserva','reserva','proposta','aprovado','ativo')
+    AND c.imobiliaria IS NOT NULL AND c.imobiliaria != ''
+    GROUP BY c.imobiliaria
+    ORDER BY vgv DESC LIMIT 20
+  `).all();
+  ok(res, rows);
+});
+
 app.get("/api/vendas/:id", autenticar, (req, res) => {
   const u = req.usuario;
   if (!u) return err(res, 'Não autenticado', 401);
@@ -4966,21 +5001,6 @@ app.delete("/api/vendas/:id", (req, res) => {
 });
 
 // Ranking corretores
-app.get("/api/vendas/ranking", (req, res) => {
-  const { empreendimento_id, periodo } = req.query;
-  let sql = `
-    SELECT COALESCE(c.nome, 'Sem corretor') as nome, c.imobiliaria, COUNT(v.id) as vendas, COALESCE(SUM(v.valor),0) as vgv
-    FROM vendas v LEFT JOIN corretores c ON c.id=v.corretor_id
-    WHERE v.status IN ('pre_reserva','reserva','proposta','aprovado','ativo')
-  `;
-  const params = [];
-  if (empreendimento_id) { sql += " AND v.empreendimento_id=?"; params.push(empreendimento_id); }
-  if (periodo === 'mes') { sql += " AND (v.data_venda IS NULL OR strftime('%Y-%m',v.data_venda)=strftime('%Y-%m','now'))"; }
-  sql += " GROUP BY v.corretor_id ORDER BY vgv DESC LIMIT 20";
-  const rows = db.prepare(sql).all(...params);
-  ok(res, rows);
-});
-
 // ─── FINANCEIRO ENTRADAS ──────────────────────────────────────────────────────
 
 app.get("/api/financeiro/entradas", (req, res) => {
@@ -5815,25 +5835,6 @@ app.delete("/api/metas/:id", (req, res) => {
   ok(res, {});
 });
 
-// ─── RANKING IMOBILIÁRIAS ─────────────────────────────────────────────────────
-
-app.get("/api/vendas/ranking/imobiliarias", (req, res) => {
-  const rows = db.prepare(`
-    SELECT c.imobiliaria,
-      COUNT(DISTINCT c.id) as corretores,
-      COUNT(v.id) as vendas,
-      COALESCE(SUM(v.valor),0) as vgv,
-      COUNT(DISTINCT v.empreendimento_id) as empreendimentos
-    FROM vendas v
-    JOIN corretores c ON c.id=v.corretor_id
-    WHERE v.status IN ('pre_reserva','reserva','proposta','aprovado','ativo')
-    AND c.imobiliaria IS NOT NULL AND c.imobiliaria != ''
-    GROUP BY c.imobiliaria
-    ORDER BY vgv DESC LIMIT 20
-  `).all();
-  ok(res, rows);
-});
-
 // ─── TAXA DE CONVERSÃO ───────────────────────────────────────────────────────
 
 app.get("/api/corretores/conversao", (req, res) => {
@@ -6319,6 +6320,8 @@ try { db.exec('ALTER TABLE leads ADD COLUMN motivo_perda TEXT'); } catch(_) {}
 try { db.exec('ALTER TABLE leads ADD COLUMN motivo_perda_outro TEXT'); } catch(_) {}
 try { db.exec('ALTER TABLE leads ADD COLUMN atribuido_em DATETIME'); } catch(_) {}
 try { db.exec('ALTER TABLE leads ADD COLUMN conversa_whatsapp TEXT'); } catch(_) {}
+try { db.exec('ALTER TABLE leads ADD COLUMN status_acompanhamento TEXT'); } catch(_) {}
+try { db.exec('ALTER TABLE leads ADD COLUMN nota_corretor INTEGER'); } catch(_) {}
 try { db.exec('ALTER TABLE vendas ADD COLUMN permuta TEXT'); } catch(_) {}
 try { db.exec('ALTER TABLE vendas ADD COLUMN comissao_corretor_detalhes TEXT'); } catch(_) {}
 try { db.exec('ALTER TABLE vendas ADD COLUMN distrato_data TEXT'); } catch(_) {}
