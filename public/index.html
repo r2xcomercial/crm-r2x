@@ -1591,6 +1591,8 @@ function renderLeadRow(l, statusColors) {
       ${esquecido ? ` <span title="${dias}d sem contato" style="color:var(--warning);font-size:11px">⚠️${dias}d</span>` : ''}
       ${isCorretorLead && l.imobiliaria ? `<div style="font-size:11px;color:var(--text2);margin-top:1px">🏢 ${l.imobiliaria}${l.creci?' · '+l.creci:''}</div>` : ''}
       ${l.resumo ? ` <span style="font-size:10px;color:var(--text2);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px">${l.resumo}</span>` : ''}
+      ${l.status_acompanhamento === 'nao_atendido' ? `<span style="display:inline-block;margin-top:2px;font-size:10px;font-weight:700;background:rgba(239,68,68,.15);color:#f87171;border:1px solid rgba(239,68,68,.3);border-radius:4px;padding:1px 5px" title="Lead disse que o corretor não entrou em contato">⚠️ NÃO ATENDIDO</span>` : ''}
+      ${l.status_acompanhamento === 'atendido' || l.status_acompanhamento === 'avaliado' ? `<span style="display:inline-block;margin-top:2px;font-size:10px;font-weight:700;background:rgba(52,211,153,.12);color:#34d399;border:1px solid rgba(52,211,153,.3);border-radius:4px;padding:1px 5px">✅ ATENDIDO${l.nota_corretor ? ` · ⭐${l.nota_corretor}/10` : ''}</span>` : ''}
     </td>
     <td><a href="https://wa.me/55${l.telefone}" target="_blank" style="color:var(--accent);text-decoration:none">📱 ${fmtPhone(l.telefone)}</a></td>
     <td>${l.cidade||'—'}</td>
@@ -3104,7 +3106,7 @@ async function loadPainelData() {
 // ─── VENDAS ───────────────────────────────────────────────────────────────────
 
 // Estado persistente dos filtros de vendas
-window._vendasFiltros = window._vendasFiltros || { mes: '', emp: '', incorporador: '', corretor: '', status: 'ativo' };
+window._vendasFiltros = window._vendasFiltros || { mes: '', emp: '', incorporador: '', corretor: '', imobiliaria: '', status: 'ativo' };
 
 async function renderVendas(filter = '') {
   const [vr, cr, er, lr, clr] = await Promise.all([get('/api/vendas'), get('/api/corretores'), get('/api/empreendimentos'), get('/api/leads'), get('/api/clientes')]);
@@ -3118,6 +3120,7 @@ async function renderVendas(filter = '') {
   if (f.emp)         vendas = vendas.filter(v => String(v.empreendimento_id) === f.emp);
   if (f.incorporador) vendas = vendas.filter(v => String(v.cliente_id) === f.incorporador);
   if (f.corretor)    vendas = vendas.filter(v => String(v.corretor_id) === f.corretor);
+  if (f.imobiliaria) vendas = vendas.filter(v => (v.corretor_imobiliaria||'') === f.imobiliaria);
   // Por padrão mostra só vendas confirmadas (ativo + aprovado + distrato); 'todos' mostra tudo
   if (f.status !== 'todos') {
     const permitidos = f.status === 'distrato' ? ['distrato'] : ['ativo', 'aprovado', 'distrato'];
@@ -3141,7 +3144,7 @@ async function renderVendas(filter = '') {
   const corOpts2 = `<option value="">Todos os corretores</option>` +
     (cr.data||[]).map(c => `<option value="${c.id}" ${f.corretor===String(c.id)?'selected':''}>${c.nome}</option>`).join('');
 
-  const temFiltro = f.mes || f.emp || f.incorporador || f.corretor || f.status !== 'ativo';
+  const temFiltro = f.mes || f.emp || f.incorporador || f.corretor || f.imobiliaria || f.status !== 'ativo';
 
   const totalVGV = vendas.filter(v => v.status==='ativo').reduce((s, v) => s + v.valor, 0);
   const totalR2X = vendas.filter(v => v.status==='ativo').reduce((s, v) => s + (v.comissao_r2x || 0), 0);
@@ -3164,7 +3167,7 @@ async function renderVendas(filter = '') {
       <select onchange="window._vendasFiltros.emp=this.value;renderVendas()" style="padding:6px 10px;border-radius:6px;border:1px solid var(--border);background:var(--navy3);color:var(--text);font-size:12px;cursor:pointer;width:auto">${empOpts}</select>
       <select onchange="window._vendasFiltros.incorporador=this.value;renderVendas()" style="padding:6px 10px;border-radius:6px;border:1px solid var(--border);background:var(--navy3);color:var(--text);font-size:12px;cursor:pointer;width:auto">${incOpts}</select>
       <select onchange="window._vendasFiltros.corretor=this.value;renderVendas()" style="padding:6px 10px;border-radius:6px;border:1px solid var(--border);background:var(--navy3);color:var(--text);font-size:12px;cursor:pointer;width:auto">${corOpts2}</select>
-      ${temFiltro ? `<button onclick="window._vendasFiltros={mes:'',emp:'',incorporador:'',corretor:'',status:'ativo'};renderVendas()" style="padding:6px 12px;border-radius:6px;border:1px solid rgba(239,68,68,.4);background:none;color:var(--danger);font-size:12px;cursor:pointer">✕ Limpar</button>` : ''}
+      ${temFiltro ? `<button onclick="window._vendasFiltros={mes:'',emp:'',incorporador:'',corretor:'',imobiliaria:'',status:'ativo'};renderVendas()" style="padding:6px 12px;border-radius:6px;border:1px solid rgba(239,68,68,.4);background:none;color:var(--danger);font-size:12px;cursor:pointer">✕ Limpar</button>` : ''}
     </div>
 
     <div class="table-card">
@@ -9928,6 +9931,21 @@ async function deleteCal(id) { if(!confirm('Excluir?')) return; await del(`/api/
 
 // ─── RANKING ──────────────────────────────────────────────────────────────────
 
+function irParaVendasCorretor(corretorId) {
+  window._vendasFiltros = window._vendasFiltros || {};
+  window._vendasFiltros.corretor = corretorId ? String(corretorId) : '';
+  window._vendasFiltros.status = 'todos';
+  navigate('vendas');
+}
+
+function irParaVendasImobiliaria(imobiliaria) {
+  window._vendasFiltros = window._vendasFiltros || {};
+  window._vendasFiltros.corretor = '';
+  window._vendasFiltros.imobiliaria = imobiliaria;
+  window._vendasFiltros.status = 'todos';
+  navigate('vendas');
+}
+
 async function renderRanking() {
   const [rr, er] = await Promise.all([get('/api/vendas/ranking'), get('/api/empreendimentos')]);
   currentData.emp = er.data;
@@ -9976,9 +9994,9 @@ async function renderRankingTab() {
           <thead><tr><th>#</th><th>Corretor</th><th>Imobiliária</th><th>Vendas</th><th>VGV</th></tr></thead>
           <tbody id="ranking-body">
             ${rows.length ? rows.map((r,i) => `
-              <tr>
+              <tr style="cursor:pointer" onclick="irParaVendasCorretor(${r.corretor_id||'null'})" title="Ver vendas deste corretor">
                 <td><span style="font-weight:700;color:${i===0?'#FFD700':i===1?'#C0C0C0':i===2?'#CD7F32':'var(--text2)'}">${i===0?'🥇':i===1?'🥈':i===2?'🥉':`${i+1}º`}</span></td>
-                <td><strong>${r.nome}</strong></td>
+                <td><strong style="color:var(--accent);text-decoration:underline">${r.nome}</strong></td>
                 <td>${r.imobiliaria||'—'}</td>
                 <td style="text-align:center"><span class="badge badge-blue">${r.vendas}</span></td>
                 <td style="color:var(--success);font-weight:600">${fmt(r.vgv)}</td>
@@ -9998,9 +10016,9 @@ async function renderRankingTab() {
           <thead><tr><th>#</th><th>Imobiliária</th><th>Corretores</th><th>Vendas</th><th>VGV Total</th></tr></thead>
           <tbody>
             ${rows.length ? rows.map((r,i) => `
-              <tr>
+              <tr style="cursor:pointer" onclick="irParaVendasImobiliaria(${JSON.stringify(r.imobiliaria||'')})" title="Ver vendas desta imobiliária">
                 <td><span style="font-weight:700;color:${i===0?'#FFD700':i===1?'#C0C0C0':i===2?'#CD7F32':'var(--text2)'}">${i===0?'🥇':i===1?'🥈':i===2?'🥉':`${i+1}º`}</span></td>
-                <td><strong>${r.imobiliaria||'Autônomo / Sem imobiliária'}</strong></td>
+                <td><strong style="color:var(--accent);text-decoration:underline">${r.imobiliaria||'Autônomo / Sem imobiliária'}</strong></td>
                 <td style="text-align:center"><span class="badge badge-blue">${r.corretores}</span></td>
                 <td style="text-align:center"><span class="badge badge-accent">${r.vendas}</span></td>
                 <td style="color:var(--success);font-weight:600">${fmt(r.vgv)}</td>

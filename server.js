@@ -3238,7 +3238,7 @@ app.get("/api/vendas", (req, res) => {
   let sql = `
     SELECT v.*,
            l.nome as lead_nome, l.telefone as lead_telefone,
-           c.nome as corretor_nome, e.nome as empreendimento_nome,
+           c.nome as corretor_nome, c.imobiliaria as corretor_imobiliaria, e.nome as empreendimento_nome,
            COALESCE(v.cliente_id, e.cliente_id) as cliente_id,
            COALESCE(cl.razao_social, cl2.razao_social) as cliente_nome,
            vg.numero as vaga_numero, vg.bloco as vaga_bloco, vg.tipo as vaga_tipo,
@@ -4817,7 +4817,7 @@ app.post("/api/vendas", (req, res) => {
 app.get("/api/vendas/ranking", (req, res) => {
   const { empreendimento_id, periodo } = req.query;
   let sql = `
-    SELECT COALESCE(c.nome, 'Sem corretor') as nome, c.imobiliaria, COUNT(v.id) as vendas, COALESCE(SUM(v.valor),0) as vgv
+    SELECT v.corretor_id, COALESCE(c.nome, 'Sem corretor') as nome, c.imobiliaria, COUNT(v.id) as vendas, COALESCE(SUM(v.valor),0) as vgv
     FROM vendas v LEFT JOIN corretores c ON c.id=v.corretor_id
     WHERE v.status IN ('pre_reserva','reserva','proposta','aprovado','ativo')
   `;
